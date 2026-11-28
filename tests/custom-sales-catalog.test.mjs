@@ -67,7 +67,7 @@ test('Postgres: custom sales remember zero-stock sellable names atomically witho
 test('actual sales combobox explains automatic catalog memory without falsely promising stock movement',async()=>{
  const require=createRequire(import.meta.url),source=(await readFile('app/product-combobox.tsx','utf8')).replace(/^import.*\n/gm,''),mod={exports:{}};
  const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
- new Function('require','module','exports','useId','useState','matchingProducts',compiled)(require,mod,mod.exports,React.useId,initial=>[typeof initial==='boolean'?true:initial,()=>{}],()=>[]);
+ new Function('require','module','exports','useId','useState','matchingProducts','useRef','useEffect',compiled)(require,mod,mod.exports,React.useId,initial=>[typeof initial==='boolean'?true:initial,()=>{}],()=>[],React.useRef,React.useEffect);
  const props={products:[],value:'New custom oil',selectedId:'',label:'Item name 1',onInput:()=>{},onSelect:()=>{},rememberCustomOnSave:true};
  const html=renderToStaticMarkup(React.createElement(mod.exports.default,props));assert.match(html,/remember in ready-to-sell product list/);assert.match(html,/with 0 stock/);assert.match(html,/custom line stays non-inventory/);
  const purchase=renderToStaticMarkup(React.createElement(mod.exports.default,{...props,rememberCustomOnSave:false}));assert(!purchase.includes('remember in ready-to-sell'));assert.match(purchase,/stock will not change/);
