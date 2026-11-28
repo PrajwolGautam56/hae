@@ -34,9 +34,9 @@ test('three-month date calculation is stable across server/browser time zones',(
  const prior=process.env.TZ;try{const results=[];for(const zone of['UTC','Asia/Kathmandu','America/Los_Angeles']){process.env.TZ=zone;results.push(threeMonthDueDate('2026-11-28'));}assert.equal(new Set(results).size,1);}finally{if(prior===undefined)delete process.env.TZ;else process.env.TZ=prior;}
 });
 const page=await readFile('app/page.tsx','utf8'),compile=code=>ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;
-function openForm(kind,draft=null){
+function openForm(kind,draft=null,overrides={}){
  const start=page.indexOf(kind==='sale'?'  function openSale()':'  function openPayment('),end=page.indexOf(kind==='sale'?'\n  useEffect(() => {':'\n  function openModuleModal(',start),source=page.slice(start,end),state={};
- const context={invoiceDraftKey:()=> 'draft',loadInvoiceDraft:()=>draft,company:{id:'a'},currentMember:{id:'staff'},fiscalYear:year,today:'2026-11-28',entryDateDefaults:defaults,defaultVoucherDate,threeMonthDueDate,emptySaleLine:()=>({name:'',quantity:1,rate:''}),members:[],moneyAccounts:[]};
+ const context={invoiceDraftKey:()=> 'draft',loadInvoiceDraft:()=>draft,company:{id:'a'},currentMember:{id:'staff'},fiscalYear:year,today:'2026-11-28',entryDateDefaults:defaults,defaultVoucherDate,threeMonthDueDate,emptySaleLine:()=>({name:'',quantity:1,rate:''}),members:[],moneyAccounts:[],...overrides};
  for(const[,setter]of source.matchAll(/\b(set[A-Z]\w*)\(/g))context[setter]=value=>state[setter.slice(3)]=value;
  new Function(...Object.keys(context),compile(source)+`;${kind==='sale'?'openSale()':'openPayment()'};`)(...Object.values(context));return state;
 }
@@ -47,6 +47,10 @@ test('real sales/receipt open handlers use their own prior date; drafts and hist
  state=openForm('sale',{transactionDate:'2026-09-20',dueDate:'wrong-stale-auto-value',dueDateManual:false,saleLines:[]});assert.equal(state.DueDate,threeMonthDueDate('2026-09-20'));assert.equal(state.DueDateManual,false);
  assert.match(page,/setDueDate\(detail.due_date\|\|""\);setDueDateManual\(true\)/);
 });
+test('fresh entry waits for matching company/FY metadata rather than using stale cached dates',()=>{
+ for(const kind of['sale','payment'])for(const metadata of[null,{...defaults,companyId:'other'},{...defaults,fiscalYearId:'old'}]){const state=openForm(kind,null,{entryDateDefaults:metadata});assert.equal(state.Modal,undefined);assert.match(state.Notice,/Loading last entry dates/);}
+ const restored=openForm('sale',{transactionDate:'2026-09-20',dueDate:'2026-12-20',saleLines:[]},{entryDateDefaults:null});assert.equal(restored.Modal,'sale');assert.equal(restored.TransactionDate,'2026-09-20');
+});
 test('changing invoice date recalculates only automatic due dates; manual dates and receipts remain untouched',()=>{
  const start=page.indexOf('  function changeTransactionDate('),source=page.slice(start,page.indexOf('\n  function openSale()',start));
  for(const[modal,dueDateManual]of[['sale',false],['sale',true],['payment',false]]){const state={dueDate:'2026-12-15'},context={modal,dueDateManual,threeMonthDueDate,setTransactionDate:value=>state.date=value,setDueDate:value=>state.dueDate=value};new Function(...Object.keys(context),compile(source)+';changeTransactionDate("2026-09-01");')(...Object.values(context));assert.equal(state.date,'2026-09-01');assert.equal(state.dueDate,modal==='sale'&&!dueDateManual?threeMonthDueDate('2026-09-01'):'2026-12-15');}
@@ -54,4 +58,5 @@ test('changing invoice date recalculates only automatic due dates; manual dates 
 });
 test('snapshot derives defaults from full company/FY vouchers, not recent transactions; no migration or historical updates',async()=>{
  const api=await readFile('app/api/accounting/route.ts','utf8');assert.match(api,/select\("id,voucher_type,voucher_date,created_at,total/);assert.match(api,/entryDateDefaults:\{companyId:company.id,fiscalYearId:fiscalYear.id,\.\.\.latestEntryDates\(fiscalVouchers\|\|\[\]\)\}/);assert.match(page,/setEntryDateDefaults\(data.entryDateDefaults\|\|null\)/);
+ assert.equal((page.match(/if\(cached\?\.entryDateDefaults\)applySnapshot\(cached\)/g)||[]).length,2,'Legacy cached snapshots must wait for fresh metadata rather than silently defaulting to today');
 });

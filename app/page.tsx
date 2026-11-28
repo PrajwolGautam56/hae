@@ -370,7 +370,7 @@ export default function Home() {
     if(item==="Reports"&&fiscalYear?.id){const reportDate=localBusinessDate();const q=new URLSearchParams({fiscalYearId:fiscalYear.id,type:"daybook",from:reportDate,to:reportDate});void getCachedJson(`reports:${q}`,`/api/reports?${q}`,{maxAgeMs:45_000}).catch(()=>{})}
   }
   useEffect(() => {
-    try { const cached=sessionStorage.getItem("hae-snapshot-current");if(cached)applySnapshot(JSON.parse(cached)); } catch {}
+    try { const raw=sessionStorage.getItem("hae-snapshot-current");if(raw){const cached=JSON.parse(raw);if(cached?.entryDateDefaults)applySnapshot(cached);} } catch {}
     const controller=new AbortController();
     const request = ++fiscalRequest.current;
     fetch("/api/accounting",{signal:controller.signal,cache:"no-store"})
@@ -381,7 +381,7 @@ export default function Home() {
   }, []);
   async function changeFiscalYear(id: string) {
     const request = ++fiscalRequest.current;
-    try{const cached=sessionStorage.getItem(`hae-snapshot-${id}`);if(cached)applySnapshot(JSON.parse(cached))}catch{}
+    try{const raw=sessionStorage.getItem(`hae-snapshot-${id}`);if(raw){const cached=JSON.parse(raw);if(cached?.entryDateDefaults)applySnapshot(cached);}}catch{}
     const data = await fetch(`/api/accounting?fy=${id}`,{cache:"no-store"}).then(async(r) => {const body=await r.json();if(!r.ok)throw new Error(body.error||"Database could not be loaded");return body});
     if (request === fiscalRequest.current) {
       applySnapshot(data);
@@ -614,6 +614,7 @@ export default function Home() {
   function openSale() {
     const key = invoiceDraftKey(company?.id, currentMember?.id, fiscalYear?.id);
     const draft = key ? loadInvoiceDraft(key) : null;
+    if(!draft&&(!company?.id||!fiscalYear?.id||entryDateDefaults?.companyId!==company.id||entryDateDefaults?.fiscalYearId!==fiscalYear.id)){setNotice("Loading last entry dates. Please try again in a moment.");return;}
     setLastSavedSale(null);
     setEditingVoucherId("");
     setEditingVoucherNumber("");
@@ -650,6 +651,7 @@ export default function Home() {
     openSale();
   }
   function openPayment(preselectedParty = "") {
+    if(!company?.id||!fiscalYear?.id||entryDateDefaults?.companyId!==company.id||entryDateDefaults?.fiscalYearId!==fiscalYear.id){setNotice("Loading last entry dates. Please try again in a moment.");return;}
     setEditingVoucherId("");
     setEditingVoucherNumber("");
     setLastSavedReceipt(null);
