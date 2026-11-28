@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import ts from 'typescript';
+
+test('Postgres: custom sales remember zero-stock sellable names atomically without changing the invoice or existing masters',{skip:!process.env.PGLITE_MODULE},async()=>{
+ const {PGlite}=await import(process.env.PGLITE_MODULE),db=new PGlite();
+ const c='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002',fy='20000000-0000-4000-8000-000000000001',otherFy='20000000-0000-4000-8000-000000000002',actor='30000000-0000-4000-8000-000000000001',otherActor='30000000-0000-4000-8000-000000000002',existing='40000000-0000-4000-8000-000000000001',legacy='50000000-0000-4000-8000-000000000001';
+ try{
+ await db.exec(`create role anon;create role authenticated;create role service_role;
+ create table companies(id uuid primary key);
+ create table fiscal_years(id uuid primary key,company_id uuid,start_ad date,end_ad date,status text);
+ create table parties(id uuid primary key,company_id uuid);
+ create table team_members(id uuid primary key,company_id uuid,active boolean default true,role text);
+ create table products(id uuid primary key default gen_random_uuid(),company_id uuid,name text,sku text,unit text default 'pcs',stock_qty numeric default 0,sale_price numeric default 0,purchase_price numeric default 0,mrp numeric default 0,low_stock_at numeric default 0,item_type text default 'resale_good',active boolean default true,unique(company_id,name),unique(company_id,id));
+ create table vouchers(id uuid primary key default gen_random_uuid(),company_id uuid,party_id uuid,fiscal_year_id uuid,voucher_type text,voucher_no text,sequence_no integer,voucher_date date,narration text,total numeric,subtotal numeric,discount_percent numeric,discount_amount numeric,tax_percent numeric,tax_amount numeric,bill_category text default 'unclassified',supplier_bill_no text,due_date date,generated_by uuid,handled_by uuid,document_status text default 'posted',source_voucher_id uuid,unique(company_id,id));
+ create unique index vouchers_fy_type_sequence_unique on vouchers(fiscal_year_id,voucher_type,sequence_no);
+ create table voucher_sequences(fiscal_year_id uuid,voucher_type text,last_number integer,primary key(fiscal_year_id,voucher_type));
+ create table voucher_lines(id uuid primary key default gen_random_uuid(),voucher_id uuid,product_id uuid,description text,quantity numeric,rate numeric,amount numeric,inventory_item boolean);
+ create table stock_movements(id uuid primary key default gen_random_uuid(),company_id uuid,product_id uuid,voucher_id uuid,movement_date date,quantity numeric,movement_type text,unit_cost numeric,notes text);
+ create table ledger_entries(company_id uuid,party_id uuid,voucher_id uuid,entry_date date,account_name text,debit numeric,credit numeric);
+ create table voucher_audit_logs(voucher_id uuid,action text default 'edit',before_data jsonb);
+ create table journal_entries(voucher_id uuid);
+ insert into companies values('${c}'),('${other}');
+ insert into fiscal_years values('${fy}','${c}','2026-07-17','2027-07-16','open'),('${otherFy}','${other}','2026-07-17','2027-07-16','open');
+ insert into team_members(id,company_id,role)values('${actor}','${c}','admin'),('${otherActor}','${other}','admin');
+ insert into products(id,company_id,name,stock_qty,sale_price,purchase_price,item_type,active)values('${existing}','${c}','Existing Product',12,500,100,'finished_good',false);
+ insert into vouchers(id,company_id,fiscal_year_id,voucher_type,voucher_no,sequence_no,voucher_date,total)values('${legacy}','${c}','${fy}','sale','1',1,'2026-08-01',100);
+ insert into voucher_lines(voucher_id,description,quantity,rate,amount,inventory_item)values('${legacy}','Old custom name',1,100,100,false);
+ insert into voucher_sequences values('${fy}','sale',1);`);
+ await db.exec(await readFile('supabase/migrations/202611080001_cancelled_sales_invoices.sql','utf8'));
+ await db.exec(await readFile('supabase/migrations/202611080003_non_vat_invoice_series.sql','utf8'));
+ const stockMigration=await readFile('supabase/migrations/202611270001_sales_deficit_stock_reports.sql','utf8');
+ await db.exec(stockMigration.slice(stockMigration.indexOf('create or replace function public.prevent_negative_stock()'),stockMigration.indexOf('create or replace function public.record_stock_adjustment(')));
+ await db.exec('create trigger stock_nonnegative_guard before update of stock_qty on products for each row execute function prevent_negative_stock()');
+ const before=(await db.query('select to_jsonb(p) data from products p')).rows[0].data;
+ await db.exec(await readFile('supabase/migrations/202611280001_custom_sales_product_catalog.sql','utf8'));
+ const after=(await db.query("select to_jsonb(p)-'catalog_source_voucher_id' data from products p")).rows[0].data;assert.deepEqual(after,before);
+ assert.equal((await db.query('select count(*)::int n from products')).rows[0].n,1);
+ const unrelated=(await db.query("insert into vouchers(company_id,fiscal_year_id,voucher_type,document_status,voucher_no,sequence_no)values($1,$2,'purchase','posted','P1',1),($1,$2,'sale','draft','DRAFT',999) returning id",[c,fy])).rows;
+ for(const voucher of unrelated)await db.query("insert into voucher_lines(voucher_id,description,quantity,rate,amount,inventory_item)values($1,'Not a posted custom sale',1,100,100,false)",[voucher.id]);
+ assert.equal((await db.query("select count(*)::int n from products where name='Not a posted custom sale'")).rows[0].n,0);
+ const line=(name,qty=2,rate=100,product=null)=>({name,quantity:qty,rate,product_id:product});
+ const sale=async(lines,{category='vat',owner=c,year=fy,member=actor,id=null}={})=>(await db.query('select record_classified_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) value',[owner,year,null,'2026-11-28',lines,'sale',category,0,category==='vat'?13:0,'Custom sale',null,'',member,id])).rows[0].value;
+ const first=await sale([line('  Fresh \tOil 20 Ltr  ')]);
+ const saved=(await db.query("select * from products where company_id=$1 and name='Fresh Oil 20 Ltr'",[c])).rows[0];assert(saved);assert.equal(saved.item_type,'resale_good');assert.equal(saved.stock_qty,'0');assert.equal(saved.sale_price,'0');assert.equal(saved.purchase_price,'0');assert.equal(saved.catalog_source_voucher_id,first.id);assert.equal(saved.unit,'pcs');
+ let invoiceLine=(await db.query('select * from voucher_lines where voucher_id=$1',[first.id])).rows[0];assert.equal(invoiceLine.product_id,null);assert.equal(invoiceLine.inventory_item,false);assert.equal(Number(invoiceLine.amount),200);assert.equal((await db.query('select count(*)::int n from stock_movements where voucher_id=$1',[first.id])).rows[0].n,0);assert.equal(Number((await db.query('select debit from ledger_entries where voucher_id=$1',[first.id])).rows[0].debit),226);
+ await sale([line('fresh oil 20 ltr'),line('FRESH   OIL 20 LTR')],{category:'non_vat'});assert.equal((await db.query('select count(*)::int n from products where company_id=$1',[c])).rows[0].n,2);
+ await sale([line('Existing  Product')]);const untouched=(await db.query("select to_jsonb(p)-'catalog_source_voucher_id' data from products p where id=$1",[existing])).rows[0].data;assert.deepEqual(untouched,before);
+ const anotherCompany=await sale([line('Fresh Oil 20 Ltr')],{owner:other,year:otherFy,member:otherActor});assert.equal((await db.query('select count(*)::int n from products where company_id=$1',[other])).rows[0].n,1);assert.notEqual((await db.query('select id from products where company_id=$1',[other])).rows[0].id,saved.id);
+ assert.equal((await db.query('select catalog_source_voucher_id from products where company_id=$1',[other])).rows[0].catalog_source_voucher_id,anotherCompany.id);
+ await assert.rejects(db.query("insert into products(company_id,name,catalog_source_voucher_id)values($1,'Cross-company source',$2)",[c,anotherCompany.id]),/products_catalog_company_voucher_fkey/);
+ await assert.rejects(sale([line('Foreign actor must not create')],{member:otherActor}),/Active company member/);assert.equal((await db.query("select count(*)::int n from products where name='Foreign actor must not create'")).rows[0].n,0);
+ const linked=await sale([line(saved.name,3,100,saved.id)]);assert.equal((await db.query('select stock_qty from products where id=$1',[saved.id])).rows[0].stock_qty,'-3');await db.query('select record_cancelled_sales_invoice($1,$2,$3,$4,$5,$6)',[c,fy,actor,'2026-11-28','Cancel linked sale',linked.id]);assert.equal((await db.query('select stock_qty from products where id=$1',[saved.id])).rows[0].stock_qty,'0');
+ await sale([line('New custom on edit',1)],{id:first.id});assert.equal((await db.query("select stock_qty from products where company_id=$1 and name='New custom on edit'",[c])).rows[0].stock_qty,'0');
+ await db.query('select record_cancelled_sales_invoice($1,$2,$3,$4,$5,$6)',[c,fy,actor,'2026-11-28','Cancel custom sale',first.id]);assert.equal((await db.query('select count(*)::int n from products where catalog_source_voucher_id=$1',[first.id])).rows[0].n,2);
+ await db.exec('alter table ledger_entries add constraint qa_failure check(debit<1000)');const count=(await db.query('select count(*)::int n from products')).rows[0].n;
+ await assert.rejects(sale([line('Must roll back with invoice',1,2000)]),/qa_failure/);assert.equal((await db.query('select count(*)::int n from products')).rows[0].n,count);
+ const parallel=await Promise.all([sale([line('Parallel custom')]),sale([line('PARALLEL   CUSTOM')])]);assert.equal(parallel.length,2);assert.equal((await db.query("select count(*)::int n from products where lower(name)='parallel custom'")).rows[0].n,1);
+ assert.equal((await db.query("select has_function_privilege('anon','remember_custom_sales_product()','EXECUTE') allowed")).rows[0].allowed,false);
+ }finally{await db.close();}
+});
+
+test('actual sales combobox explains automatic catalog memory without falsely promising stock movement',async()=>{
+ const require=createRequire(import.meta.url),source=(await readFile('app/product-combobox.tsx','utf8')).replace(/^import.*\n/gm,''),mod={exports:{}};
+ const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+ new Function('require','module','exports','useId','useState','matchingProducts',compiled)(require,mod,mod.exports,React.useId,initial=>[typeof initial==='boolean'?true:initial,()=>{}],()=>[]);
+ const props={products:[],value:'New custom oil',selectedId:'',label:'Item name 1',onInput:()=>{},onSelect:()=>{},rememberCustomOnSave:true};
+ const html=renderToStaticMarkup(React.createElement(mod.exports.default,props));assert.match(html,/remember in ready-to-sell product list/);assert.match(html,/with 0 stock/);assert.match(html,/custom line stays non-inventory/);
+ const purchase=renderToStaticMarkup(React.createElement(mod.exports.default,{...props,rememberCustomOnSave:false}));assert(!purchase.includes('remember in ready-to-sell'));assert.match(purchase,/stock will not change/);
+ const page=await readFile('app/page.tsx','utf8');assert.match(page,/rememberCustomOnSave=\{modal==="sale"\}/);assert.match(page,/refreshSavedAccounting/);
+});

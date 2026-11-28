@@ -28,6 +28,7 @@ import OverdueReminders from "./overdue-reminders";
 import SmsComposer from "./sms-composer";
 import ProductImportPanel from "./product-import-panel";
 import ProductCombobox from "./product-combobox";
+import PaymentReceiptRegister from "./payment-receipt-register";
 import ManualStockPanel from "./manual-stock-panel";
 import {salesStockDeficits} from "../lib/stock-reports";
 import { matchingParties } from "../lib/party-search";
@@ -1230,7 +1231,7 @@ export default function Home() {
               </div>
               {(active==="Inventory"||active==="Stock")&&["admin","manager","accountant"].includes(currentMember?.role||"")&&<ProductImportPanel key={`${company?.id}:${active}`} companyId={company?.id||""} companyName={company?.name||"Selected company"} defaultType={active==="Stock"?"resale_good":"raw_material"} onImported={async()=>{invalidateClientCache();if(fiscalYear?.id)await changeFiscalYear(fiscalYear.id);}}/>}
               {(active==="Inventory"||active==="Stock")&&manualStockProductId&&fiscalYear&&<div id="manual-stock-editor"><button className="primary soft" onClick={()=>setManualStockProductId("")}>Close stock adjustment</button><ManualStockPanel key={`${company?.id}:${manualStockProductId}:${fiscalYear.id}`} companyId={company?.id||""} productId={manualStockProductId} fiscalYear={fiscalYear} onSaved={stockAdjusted}/></div>}
-              <article className="card sales-list">
+              {active==="Payments"?<PaymentReceiptRegister key={`${company?.id}:${fiscalYear?.id}`} fiscalYearId={fiscalYear?.id} refreshVersion={reportVersion} onOpenReceipt={openVoucherDetail} formatDate={calendar==="BS"?bsDate:adDate}/>:<article className="card sales-list">
                 <div className="card-title">
                   <div>
                     <h3>{active} register</h3>
@@ -1383,6 +1384,7 @@ export default function Home() {
                   )}
                 </div>
               </article>
+              }
               {active === "Parties" && <ClientAccessPanel onNotice={setNotice} />}
             </section>
           )}
@@ -1598,7 +1600,7 @@ export default function Home() {
                     <div className="invoice-line" key={index}>
                       <div>
                         <span className="invoice-item-number">Item {index + 1}</span>
-                        <ProductCombobox label={`Item name ${index+1}`} inputRef={element => { lineNameInputs.current[index] = element; }} products={products.filter(p=>modal==="sale"?["finished_good","resale_good"].includes(p.item_type):true)} value={line.name} selectedId={line.productId} onInput={name=>updateSaleLine(index,{name,productId:""})} onSelect={product=>chooseProduct(index,product.id)}/>
+                        <ProductCombobox label={`Item name ${index+1}`} inputRef={element => { lineNameInputs.current[index] = element; }} products={products.filter(p=>modal==="sale"?["finished_good","resale_good"].includes(p.item_type):true)} value={line.name} selectedId={line.productId} onInput={name=>updateSaleLine(index,{name,productId:""})} onSelect={product=>chooseProduct(index,product.id)} rememberCustomOnSave={modal==="sale"}/>
                         {!line.productId && (
                           <>{modal === "purchase" && <div className="purchase-item-meta"><input list="product-unit-options" aria-label={`Unit ${index + 1}`} value={line.unit} onChange={(e) => updateSaleLine(index,{unit:e.target.value})} placeholder="Type unit"/><select aria-label={`Stock type ${index + 1}`} value={line.itemType} onChange={(e) => updateSaleLine(index,{itemType:e.target.value})}><option value="raw_material">Raw material</option><option value="packaging">Packaging</option><option value="finished_good">Finished product</option><option value="resale_good">Resale product</option></select></div>}</>
                         )}
