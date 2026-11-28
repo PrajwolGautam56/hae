@@ -1,0 +1,10 @@
+import{readFile}from'node:fs/promises';
+import{createRequire}from'node:module';
+import{pathToFileURL}from'node:url';
+import ts from'typescript';
+const require=createRequire(import.meta.url),url=source=>`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+const js=async file=>ts.transpileModule(await readFile(new URL(`../../${file}`,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;
+const converter=url(`import pkg from ${JSON.stringify(pathToFileURL(require.resolve('nepali-date-converter')).href)};export default pkg.default||pkg;`);
+const calendar=url((await js('lib/nepali-date.ts')).replace('"nepali-date-converter"',JSON.stringify(converter)));
+export const calendarModule=await import(calendar);
+export const entryDateModule=await import(url((await js('lib/entry-date-defaults.ts')).replace('"./nepali-date"',JSON.stringify(calendar))));

@@ -8,6 +8,7 @@ import { assertCompanyRecord, assertCompanyRecords, assertOptionalCompanyRecord 
 import { allReportRows } from "../../../lib/report-query";
 import { buildOverviewMonths } from "../../../lib/overview-model";
 import { accountingMutationResponse } from "../../../lib/mutation-response";
+import {latestEntryDates}from"../../../lib/entry-date-defaults";
 export const dynamic = "force-dynamic";
 
 const businessDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -56,7 +57,7 @@ async function snapshot(requestedFy?: string, preparedContext?: Awaited<ReturnTy
       .limit(50),
     allReportRows(supabase
       .from("vouchers")
-      .select("id,voucher_type,voucher_date,total,payment_mode,cheque_status,document_status")
+      .select("id,voucher_type,voucher_date,created_at,total,payment_mode,cheque_status,document_status")
       .eq("company_id", company.id)
       .eq("fiscal_year_id", fiscalYear.id)
       .order("voucher_date").order("id")).then(data => ({ data, error: null })),
@@ -170,6 +171,7 @@ async function snapshot(requestedFy?: string, preparedContext?: Awaited<ReturnTy
     company,
     fiscalYear,
     fiscalYears,
+    entryDateDefaults:{companyId:company.id,fiscalYearId:fiscalYear.id,...latestEntryDates(fiscalVouchers||[])},
     parties: partyRows,
     products: productRows,
     transactions,

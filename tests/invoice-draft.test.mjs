@@ -31,6 +31,12 @@ test('empty, malformed and expired drafts are not reopened', () => {
   assert.equal(loadInvoiceDraft(key,browser),null);
 });
 
+test('automatic due dates alone do not leave an empty next-invoice draft, while manual/legacy terms remain preserved',()=>{
+  const browser=storage(),key=invoiceDraftKey('company','staff','fy');
+  saveInvoiceDraft(key,{...blank(),dueDate:'2027-02-28',dueDateManual:false},browser);assert.equal(loadInvoiceDraft(key,browser),null);
+  for(const draft of[{...blank(),dueDate:'2027-02-28'},{...blank(),dueDate:'2027-02-28',dueDateManual:true},{...blank(),dueDate:'',dueDateManual:true}]){saveInvoiceDraft(key,draft,browser);assert.deepEqual(loadInvoiceDraft(key,browser),draft);}
+});
+
 test('a rejected save preserves the draft, while confirmed success clears it', async () => {
   const page = await readFile(new URL('../app/page.tsx', import.meta.url),'utf8');
   const save = page.slice(page.indexOf('    const draftKey = modal === "sale"'),page.indexOf('    clearReportCache();',page.indexOf('    const draftKey = modal === "sale"')));

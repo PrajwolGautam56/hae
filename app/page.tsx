@@ -17,6 +17,7 @@ import DocumentsWorkspace from "./documents-workspace";
 import { getCachedJson, invalidateClientCache } from "../lib/client-data-cache";
 import "./performance-status.css";
 import { continueSalesEntry, continueReceiptEntry, nextInvoicePreview, saleNumberKey, salesNumberPreview } from "../lib/invoice-entry-flow";
+import{defaultVoucherDate,rememberVoucherDate,threeMonthDueDate,type EntryDateDefaults}from"../lib/entry-date-defaults";
 import { invoiceDraftNumber, invalidInvoiceLine, type InvoiceDraftNumber } from "../lib/invoice-line-entry";
 import "./invoice-entry.css";
 import { amountInWords } from "../lib/amount-in-words";
@@ -224,6 +225,8 @@ export default function Home() {
   const [openingSide, setOpeningSide] = useState<"debit" | "credit">("debit");
   const [transactionDate, setTransactionDate] = useState(today);
   const [dueDate, setDueDate] = useState("");
+  const [dueDateManual,setDueDateManual]=useState(false);
+  const [entryDateDefaults,setEntryDateDefaults]=useState<EntryDateDefaults|null>(null);
   const [voucherDetail, setVoucherDetail] = useState<any>(null);
   const detailRequest = useRef<AbortController | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -247,7 +250,7 @@ export default function Home() {
   const visibleNav = useMemo(() => nav.filter((item) => !navFeature[item] || entitlements[navFeature[item]] !== false), [entitlements]);
   const partyMatches = useMemo(() => matchingParties(parties, partySearch), [parties, partySearch]);
   function currentInvoiceDraft(): InvoiceDraft {
-    return { cancelledSale, cancellationReason, formParty, partySearch, newPartyName, place, phone, taxNo, transactionDate, dueDate, particulars, billCategory, taxPercent, discountPercent, supplierBillNo, saleLines };
+    return { cancelledSale, cancellationReason, formParty, partySearch, newPartyName, place, phone, taxNo, transactionDate, dueDate, dueDateManual, particulars, billCategory, taxPercent, discountPercent, supplierBillNo, saleLines };
   }
   useEffect(() => {
     if (modal !== "sale" || editingVoucherId) return;
@@ -255,7 +258,7 @@ export default function Home() {
     if (!key) return;
     const timer = window.setTimeout(() => saveInvoiceDraft(key, currentInvoiceDraft()), 300);
     return () => window.clearTimeout(timer);
-  }, [modal, editingVoucherId, company?.id, currentMember?.id, fiscalYear?.id, cancelledSale, cancellationReason, formParty, partySearch, newPartyName, place, phone, taxNo, transactionDate, dueDate, particulars, billCategory, taxPercent, discountPercent, supplierBillNo, saleLines]);
+  }, [modal, editingVoucherId, company?.id, currentMember?.id, fiscalYear?.id, cancelledSale, cancellationReason, formParty, partySearch, newPartyName, place, phone, taxNo, transactionDate, dueDate, dueDateManual, particulars, billCategory, taxPercent, discountPercent, supplierBillNo, saleLines]);
 
   function chooseExistingParty(name: string) {
     setFormParty(name);
@@ -353,6 +356,7 @@ export default function Home() {
     setFiscalYears(data.fiscalYears || []);
     setFiscalYear(data.fiscalYear || null);
     setProducts(data.products || []);
+    setEntryDateDefaults(data.entryDateDefaults||null);
     if(data.company?.id!==company?.id)setManualStockProductId("");
     setCompany(data.company || { name: "Company workspace" });
     try { sessionStorage.setItem(`hae-snapshot-${data.fiscalYear?.id || "current"}`, JSON.stringify(data)); sessionStorage.setItem("hae-snapshot-current", JSON.stringify(data)); } catch {}
@@ -548,6 +552,7 @@ export default function Home() {
     else applySnapshot(data);
     const startNextSale = continueSalesEntry(modal, editingVoucherId);
     const startNextReceipt = continueReceiptEntry(modal, editingVoucherId);
+    if(startNextSale||startNextReceipt)setEntryDateDefaults(current=>rememberVoucherDate(current,company?.id,fiscalYear?.id,startNextSale?"sale":"receipt",transactionDate));
     if (startNextSale) {
       const savedNumber = data.savedRecord?.number || data.savedRecord?.sequence;
       setLastSavedSale(isCancelledSale ? null : savedNumber ? String(savedNumber) : "");
@@ -596,10 +601,15 @@ export default function Home() {
     setOpeningStock("");
     setOpeningBalance("");
     setOpeningSide("debit");
-    setDueDate("");
+    setDueDate(startNextSale?threeMonthDueDate(transactionDate):"");
+    setDueDateManual(false);
     setNotice(isCancelledSale ? `Bill #${data.savedRecord?.number || ""} cancelled. The number is retained with zero balance and no stock movement.` : startNextSale ? "Invoice saved. Ready for the next bill." : startNextReceipt ? "Receipt saved. Ready for the next receipt." : `${kind} saved successfully`);
     setNoticeVersion(version => version + 1);
     void refreshChequeCounts();
+  }
+  function changeTransactionDate(date:string){
+    setTransactionDate(date);
+    if(modal==="sale"&&!dueDateManual)setDueDate(threeMonthDueDate(date));
   }
   function openSale() {
     const key = invoiceDraftKey(company?.id, currentMember?.id, fiscalYear?.id);
@@ -620,8 +630,11 @@ export default function Home() {
     setDiscountPercent(draft?.discountPercent ?? 0); setTaxPercent(draft?.taxPercent ?? 13); setBillCategory(draft?.billCategory || "vat"); setSupplierBillNo(draft?.supplierBillNo || ""); setParticulars(draft?.particulars || "");
     setNewPartyName(draft?.newPartyName || "");
     setPlace(draft?.place || ""); setPhone(draft?.phone || ""); setTaxNo(draft?.taxNo || "");
-    setTransactionDate(draft?.transactionDate || (today >= fiscalYear?.start_ad && today <= fiscalYear?.end_ad ? today : fiscalYear?.end_ad || today));
-    setDueDate(draft?.dueDate || "");
+    const entryDate=draft?.transactionDate||defaultVoucherDate(entryDateDefaults,company?.id,fiscalYear,"sale",today);
+    const manual=draft?draft.dueDateManual!==false:false;
+    setTransactionDate(entryDate);
+    setDueDateManual(manual);
+    setDueDate(manual?draft?.dueDate||"":threeMonthDueDate(entryDate));
     if (draft) setNotice("Your unfinished invoice draft was restored from this browser. It has not been posted to the ledger.");
   }
   useEffect(() => {
@@ -649,10 +662,12 @@ export default function Home() {
     const collectorId=currentMember?.id||members[0]?.id||"";setHandledBy(collectorId);
     setMoneyAccountId(moneyAccounts.find((account)=>account.account_type==="employee_wallet"&&account.team_member_id===collectorId)?.id||moneyAccounts.find((account)=>account.account_type==="office_cash")?.id||"");
     setPlace(""); setPhone(""); setTaxNo("");
-    setTransactionDate(today >= fiscalYear?.start_ad && today <= fiscalYear?.end_ad ? today : fiscalYear?.end_ad || today);
+    setTransactionDate(defaultVoucherDate(entryDateDefaults,company?.id,fiscalYear,"receipt",today));
     setDueDate("");
+    setDueDateManual(false);
   }
   function openModuleModal(kind: "purchase" | "expense" | "party" | "product") {
+    setDueDate("");setDueDateManual(false);
     setEditingProductId("");
     setModal(kind);
     setAmount("");
@@ -765,7 +780,7 @@ export default function Home() {
       if (detailRequest.current !== request) return;
     }
     setActive(detail.voucher_type === "sale" ? "Sales" : "Payments");
-    setEditingVoucherId(detail.id);setEditingVoucherNumber(String(detail.voucher_no||detail.sequence_no||""));setFormParty(detail.parties?.name||"");setPartySearch(detail.parties?.name||"");setTransactionDate(detail.voucher_date);setDueDate(detail.due_date||"");setParticulars(detail.narration||"");
+    setEditingVoucherId(detail.id);setEditingVoucherNumber(String(detail.voucher_no||detail.sequence_no||""));setFormParty(detail.parties?.name||"");setPartySearch(detail.parties?.name||"");setTransactionDate(detail.voucher_date);setDueDate(detail.due_date||"");setDueDateManual(true);setParticulars(detail.narration||"");
     if(detail.voucher_type==="sale"){setCancelledSale(false);setCancellationReason("");setSaleLines((detail.lines||[]).map((line:any)=>({productId:line.product_id||"",name:line.description||line.products?.name||"",quantity:Number(line.quantity),rate:Number(line.rate),unit:line.products?.unit||"pcs",itemType:"finished_good"})));setDiscountPercent(Number(detail.discount_percent||0));setTaxPercent(Number(detail.tax_percent||0));setBillCategory(detail.bill_category==="pan"?"non_vat":detail.bill_category==="unclassified"?(Number(detail.tax_amount)>0?"vat":"non_vat"):(detail.bill_category||"vat"));setSupplierBillNo(detail.supplier_bill_no||"");setModal("sale");}
     else{setAmount(String(detail.total||""));setPaymentMode(detail.payment_mode||"Cash");setHandledBy(detail.handled_by||currentMember?.id||"");setMoneyAccountId(detail.money_account_id||"");setChequeNo(detail.cheque_no||"");setChequeBank(detail.cheque_bank||"");setChequeExchangeDate(detail.cheque_exchange_date||"");setModal("payment");}
     closeVoucherDetail();
@@ -1578,7 +1593,8 @@ export default function Home() {
               )}
               <label>
                 Transaction date (BS)
-                <BsDateInput min={fiscalYear?.start_ad} max={fiscalYear?.end_ad} value={transactionDate} onChange={setTransactionDate}/>
+                <BsDateInput min={fiscalYear?.start_ad} max={fiscalYear?.end_ad} value={transactionDate} onChange={changeTransactionDate}/>
+                {(modal==="sale"||modal==="payment")&&!editingVoucherId&&<small>Defaults to the last {modal==="sale"?"sales invoice":"payment receipt"} entry date in this company/FY. You can change it.</small>}
               </label>
               <label>
                 {modal === "sale"
@@ -1610,7 +1626,7 @@ export default function Home() {
               {(modal === "purchase" || (modal === "sale" && !cancelledSale)) && (
                 <div className="invoice-section-title full"><span>02</span><div><strong>Items & pricing</strong><small>Add products, quantity and rate. Scroll normally for totals.</small></div></div>
               )}
-              {(modal === "purchase" || (modal === "sale" && !cancelledSale)) && <label>Due date / payment term (BS)<BsDateInput value={dueDate} onChange={setDueDate}/></label>}
+              {(modal === "purchase" || (modal === "sale" && !cancelledSale)) && <label>Due date / payment term (BS)<BsDateInput min={transactionDate} value={dueDate} onChange={value=>{setDueDate(value);setDueDateManual(true);}}/>{modal==="sale"&&<><small>{dueDateManual?"Custom due date · kept when the invoice date changes":"Automatic: invoice date + 3 BS calendar months · editable"}</small>{dueDateManual&&<button type="button" className="table-action" onClick={()=>{setDueDate(threeMonthDueDate(transactionDate));setDueDateManual(false);}}>Use 3-month default</button>}</>}</label>}
               {(modal === "purchase" || modal === "sale") && <label>Bill type / number series<select value={billCategory} disabled={modal === "sale" && Boolean(editingVoucherId)} onChange={event => { setBillCategory(event.target.value); setTaxPercent(event.target.value === "vat" ? 13 : 0); }}><option value="vat">{modal === "sale" ? "VAT bill · 1, 2, 3…" : "VAT bill"}</option>{modal === "purchase" && <option value="pan">PAN bill (no VAT)</option>}<option value="non_vat">{modal === "sale" ? "Non-VAT bill · NB 1, NB 2…" : "No VAT / no PAN bill"}</option></select>{modal === "sale" && editingVoucherId && <small>Issued bill type and number are preserved. Cancel and create a new bill to use another series.</small>}</label>}
               {modal === "purchase" && <label>Supplier's bill number<input value={supplierBillNo} onChange={event=>setSupplierBillNo(event.target.value)} placeholder="Number printed on supplier bill"/></label>}
               {modal === "sale" && cancelledSale ? <div className="cancelled-sale-explanation full"><strong>This invoice number will be cancelled.</strong><p>No customer charge, VAT, stock movement or ledger balance will be posted. The number remains visible in the sales register.</p><label>Reason / note (optional)<input value={cancellationReason} onChange={event => setCancellationReason(event.target.value)} placeholder="e.g. Bill prepared by mistake" /></label></div> : modal === "sale" || modal === "purchase" ? (

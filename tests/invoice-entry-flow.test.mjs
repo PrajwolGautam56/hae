@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
+import{entryDateModule}from'./support/entry-date-modules.mjs';
+const{threeMonthDueDate,rememberVoucherDate}=entryDateModule;
 
 const source = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const transpile = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
@@ -42,16 +44,17 @@ test('save acknowledgement returns the committed invoice without loading the reg
 // effects replaced by a harness; no production database or browser credentials.
 const page = await source('app/page.tsx');
 const responseHandler = page.slice(page.indexOf('    const data = await response.json();', page.indexOf('const response = await fetch("/api/accounting",')),
-  page.indexOf('\n  function openSale()'));
+  page.indexOf('\n  function changeTransactionDate('));
 const handlerBody = responseHandler.slice(0, responseHandler.lastIndexOf('\n  }'));
 async function runSaveResponse({ type = 'sale', editing = '', ok = true, cancelled = false, series = 'standard', mode='Cash',status=ok?201:400,refreshFailed=false } = {}) {
   const state = { modal: type, formParty: 'Old party', partySearch:'Old party', amount:'500', particulars:'Old note', chequeNo:'CHQ123', chequeBank:'Old Bank',chequeExchangeDate:'2026-12-15',paymentMode:mode,handledBy:'collector',moneyAccountId:'selected-account',transactionDate:'2026-11-28',saleLines: [{ name: 'Old item' }], discountPercent: 10, nextNumbers: { sale: 3, receipt: 7 }, reportVersion: 0 };
   const effects = [];
   const context = {
-    modal: type, editingVoucherId: editing, kind: 'Invoice', isCancelledSale: cancelled,
+    modal: type, editingVoucherId: editing, kind: 'Invoice', isCancelledSale: cancelled,company:{id:'company-a'},fiscalYear:{id:'fy'},
     paymentMode:mode,transactionDate:'2026-11-28',
     response: { ok,status, json: async () => ok ? { saved: true, refreshRequired: true, fiscalYearId: 'fy', savedRecord: { sequence: type==='payment'?7:3, number: type==='payment'?'7':series === 'non_vat' ? 'NB 3' : '3', series } } : { error: 'Stock unavailable' } },
     continueSalesEntry, continueReceiptEntry, nextInvoicePreview, saleNumberKey,
+    threeMonthDueDate,rememberVoucherDate,
     emptySaleLine: () => ({ name: '', quantity: 1, rate: 0 }),
     clearReportCache() {}, invalidateClientCache() {},
     draftKey: null, clearInvoiceDraft() {},
@@ -78,13 +81,15 @@ test('saved sale keeps the editor open, clears the old draft, focuses party and 
   assert.deepEqual(state.saleLines, [{ name: '', quantity: 1, rate: 0 }]);
   assert.deepEqual(state.nextNumbers, { sale: 4, receipt: 7 });
   assert.equal(state.lastSavedSale, '3');
-  assert.equal(state.dueDate, '');
+  assert.equal(state.dueDate,threeMonthDueDate('2026-11-28'));
+  assert.equal(state.dueDateManual,false);
   assert.equal(state.particulars, '');
   assert.equal(state.phone, '');
   assert.equal(state.transactionDate,'2026-11-28');
   assert.equal('taxPercent' in state, false);
   assert.equal('billCategory' in state, false);
   assert.deepEqual(effects, ['refresh', 'scroll', 'focus']);
+  assert.deepEqual(state.entryDateDefaults,{companyId:'company-a',fiscalYearId:'fy',sale:'2026-11-28',receipt:null});
 });
 
 test('reserving a cancelled number resets to a normal next bill and preserves the sequence', async () => {
