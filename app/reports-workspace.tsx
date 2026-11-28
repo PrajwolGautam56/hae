@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import BsDateInput from "./bs-date-input";
 import PartyOpeningEditor from "./party-opening-editor";
+import ReportPartySelect from "./report-party-select";
 import ReportVoucherReference from "./report-voucher-reference";
 import PartyDueSummary from "./party-due-summary";
 import { formatBs, adToBsParts, bsToAd, bsMonths } from "../lib/nepali-date";
@@ -469,20 +470,7 @@ export default function ReportsWorkspace({
           </select>
         </label>
         {partyFilterReports.includes(type) && (
-          <label>
-            Party / Client
-            <select
-              value={partyId}
-              onChange={(e) => setPartyId(e.target.value)}
-            >
-              <option value="">All parties</option>
-              {parties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ReportPartySelect parties={parties} value={partyId} onChange={setPartyId}/>
         )}
         {type === "general_ledger" && (
           <label>

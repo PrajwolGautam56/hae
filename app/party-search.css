@@ -1,0 +1,138 @@
+.party-directory-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e5eaf1;
+  min-width: 0;
+}
+.party-directory-search label {
+  display: grid;
+  gap: 7px;
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #526079;
+}
+.party-directory-search input,
+.report-party-select > input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid #d9e0ea;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  color: #26334b;
+  font: inherit;
+  font-size: 16px;
+}
+.party-directory-search p {
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+.report-party-select {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.report-filters:focus-within {
+  position: relative;
+  z-index: 40;
+  overflow: visible;
+}
+.report-party-select > label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #66738a;
+}
+.report-party-select > small {
+  font-size: 11px;
+  font-weight: 400;
+  color: #64748b;
+  overflow-wrap: anywhere;
+}
+.report-party-clear {
+  border: 0;
+  background: none;
+  color: #245edb;
+  text-align: left;
+  padding: 4px 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.report-party-options {
+  position: absolute;
+  z-index: 35;
+  top: 100%;
+  left: 0;
+  right: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #cbd8eb;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 8px 24px #172b4620;
+}
+.report-party-options > button {
+  display: grid;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid #edf1f6;
+  background: #fff;
+  color: #172b46;
+  white-space: normal;
+  font: inherit;
+  cursor: pointer;
+}
+.report-party-options > button[aria-selected="true"] {
+  background: #eef4ff;
+}
+.report-party-options strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.report-party-options small,
+.report-party-options p {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.5;
+}
+.report-party-options p {
+  padding: 10px;
+  margin: 0;
+}
+.party-directory-search :focus-visible,
+.report-party-select :focus-visible {
+  outline: 3px solid #aac3ff;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .party-directory-search {
+    padding: 14px;
+  }
+  .party-directory-search label {
+    flex-basis: 100%;
+  }
+  .party-directory-search button {
+    min-height: 44px;
+  }
+}
+@media print {
+  .party-directory-search,
+  .report-party-options {
+    display: none !important;
+  }
+}

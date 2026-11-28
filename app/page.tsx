@@ -31,7 +31,8 @@ import ProductCombobox from "./product-combobox";
 import PaymentReceiptRegister from "./payment-receipt-register";
 import ManualStockPanel from "./manual-stock-panel";
 import {salesStockDeficits} from "../lib/stock-reports";
-import { matchingParties } from "../lib/party-search";
+import { matchingParties, searchParties } from "../lib/party-search";
+import "./party-search.css";
 import { clearInvoiceDraft, invoiceDraftKey, loadInvoiceDraft, saveInvoiceDraft, type InvoiceDraft } from "../lib/invoice-draft";
 
 const nav = [
@@ -137,6 +138,7 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [formParty, setFormParty] = useState("");
   const [partySearch, setPartySearch] = useState("");
+  const [partyDirectorySearch,setPartyDirectorySearch]=useState("");
   const [partyPickerOpen, setPartyPickerOpen] = useState(false);
   const [partyActiveIndex, setPartyActiveIndex] = useState(-1);
   const [parties, setParties] = useState<any[]>([]);
@@ -147,6 +149,7 @@ export default function Home() {
   const [moneyAccounts, setMoneyAccounts] = useState<any[]>([]);
   const [currentMember, setCurrentMember] = useState<any>(null);
   const [company, setCompany] = useState<any>({ name: "Company workspace" });
+  useEffect(()=>setPartyDirectorySearch(""),[company?.id]);
   const [totals, setTotals] = useState({
     sales: 0,
     received: 0,
@@ -796,6 +799,7 @@ export default function Home() {
           ? transaction.type === "Office Expense"
           : true,
   );
+  const filteredParties=useMemo(()=>searchParties(parties,partyDirectorySearch),[parties,partyDirectorySearch]);
   const registerProducts = products.filter((product) =>
     active === "Inventory"
       ? ["raw_material", "packaging"].includes(product.item_type)
@@ -1257,6 +1261,7 @@ export default function Home() {
                     <p>Live Supabase records</p>
                   </div>
                 </div>
+                {active==="Parties"&&<div className="party-directory-search"><label>Search parties<input type="search" value={partyDirectorySearch} onChange={event=>setPartyDirectorySearch(event.target.value)} placeholder="Name, phone, PAN or address"/></label>{partyDirectorySearch&&<button type="button" className="primary soft" onClick={()=>setPartyDirectorySearch("")}>Clear search</button>}<p role="status">{filteredParties.length} of {parties.length} parties</p></div>}
                 <div className="table-wrap">
                   {active === "Inventory" || active === "Stock" ? (
                     <table>
@@ -1308,7 +1313,7 @@ export default function Home() {
                         </tr>
                       </thead>
                       <tbody>
-                        {parties.map((p) => (
+                        {filteredParties.map((p) => (
                           <tr
                             key={p.id}
                             className="clickable-party"
@@ -1335,6 +1340,7 @@ export default function Home() {
                             {["admin","manager","accountant"].includes(currentMember?.role || "") && <td><button className="table-action" onClick={event=>{event.stopPropagation();setEditingPartyId(p.id);}}>Edit details</button></td>}
                           </tr>
                         ))}
+                        {!filteredParties.length&&<tr><td colSpan={["admin","manager","accountant"].includes(currentMember?.role||"")?7:6} className="empty-year">{parties.length?"No matching parties. Try another search.":"No parties added yet."}</td></tr>}
                       </tbody>
                     </table>
                   ) : (
@@ -1380,14 +1386,14 @@ export default function Home() {
                     </>
                   ) : active === "Parties" ? (
                     <>
-                      {parties.map((party) => (
+                      {filteredParties.map((party) => (
                         <div className="mobile-register-card" key={party.id}>
                           <span><button className="party-ledger-action" onClick={() => { setReportPartyId(party.id); setActive("Reports"); }}><strong>{party.name}</strong></button><small>{[party.place, party.phone].filter(Boolean).join(" · ") || "No contact details"}</small></span>
                           <span className="mobile-register-amount"><strong>{money(Number(party.balance))}</strong><small>{Number(party.balance) < 0 ? "Advance" : "To receive"}</small></span>
                           <span className="mobile-register-meta"><span>{party.tax_no ? `PAN ${party.tax_no}` : "PAN not added"}</span><button className="mobile-register-edit" onClick={() => {setReportPartyId(party.id);setActive("Reports");}}>View ledger ›</button>{["admin","manager","accountant"].includes(currentMember?.role || "")&&<button className="mobile-register-edit" onClick={()=>setEditingPartyId(party.id)}>Edit details</button>}</span>
                         </div>
                       ))}
-                      {!parties.length && <div className="dashboard-empty">No parties added yet.</div>}
+                      {!filteredParties.length && <div className="dashboard-empty">{parties.length?"No matching parties. Try another search.":"No parties added yet."}</div>}
                     </>
                   ) : (
                     <>

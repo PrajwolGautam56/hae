@@ -36,11 +36,11 @@ async function snapshot(requestedFy?: string, preparedContext?: Awaited<ReturnTy
     { data: moneyAccounts, error: moneyAccountError },
     currentMember,
   ] = await Promise.all([
-    supabase
+    allReportRows(supabase
       .from("parties")
       .select("id,name,place,phone,tax_no,party_type,opening_balance")
       .eq("company_id", company.id)
-      .order("name"),
+      .order("name").order("id")).then(data=>({data,error:null})),
     supabase
       .from("party_opening_balances")
       .select("party_id,amount")
