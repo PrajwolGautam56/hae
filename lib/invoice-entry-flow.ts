@@ -1,6 +1,11 @@
-/** Only creating a new sale starts another entry. Updates and other vouchers close normally. */
+/** Creating a new sale starts another invoice. Updates close normally. */
 export function continueSalesEntry(type: string | null, editingVoucherId: string) {
   return type === "sale" && !editingVoucherId;
+}
+
+/** New receipts support batch entry; editing a posted receipt must not create another. */
+export function continueReceiptEntry(type: string | null, editingVoucherId: string) {
+  return type === "payment" && !editingVoucherId;
 }
 
 export function nextInvoicePreview(savedSequence: unknown): number | null {

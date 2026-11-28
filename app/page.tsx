@@ -16,7 +16,7 @@ import AccountingOperationsWorkspace from "./accounting-operations-workspace";
 import DocumentsWorkspace from "./documents-workspace";
 import { getCachedJson, invalidateClientCache } from "../lib/client-data-cache";
 import "./performance-status.css";
-import { continueSalesEntry, nextInvoicePreview, saleNumberKey, salesNumberPreview } from "../lib/invoice-entry-flow";
+import { continueSalesEntry, continueReceiptEntry, nextInvoicePreview, saleNumberKey, salesNumberPreview } from "../lib/invoice-entry-flow";
 import { invoiceDraftNumber, invalidInvoiceLine, type InvoiceDraftNumber } from "../lib/invoice-line-entry";
 import "./invoice-entry.css";
 import { amountInWords } from "../lib/amount-in-words";
@@ -169,6 +169,7 @@ export default function Home() {
   const inlineNewPartyInput = useRef<HTMLInputElement>(null);
   const invoiceScroll = useRef<HTMLDivElement>(null);
   const [lastSavedSale, setLastSavedSale] = useState<string | null>(null);
+  const [lastSavedReceipt, setLastSavedReceipt] = useState<string | null>(null);
   const [snapshotSync, setSnapshotSync] = useState<"idle" | "loading" | "failed">("idle");
   const pendingRefresh = useRef<{ fiscalYearId: string; label: string } | null>(null);
   useEffect(() => {
@@ -181,6 +182,11 @@ export default function Home() {
     const timer = window.setTimeout(() => setLastSavedSale(null), 5000);
     return () => window.clearTimeout(timer);
   }, [lastSavedSale, snapshotSync]);
+  useEffect(() => {
+    if (lastSavedReceipt === null || snapshotSync !== "idle") return;
+    const timer = window.setTimeout(() => setLastSavedReceipt(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [lastSavedReceipt, snapshotSync]);
   const [calendar, setCalendar] = useState<"BS" | "AD">("BS");
   const [fiscalYears, setFiscalYears] = useState<any[]>([]);
   const [fiscalYear, setFiscalYear] = useState<any>(null);
@@ -538,17 +544,28 @@ export default function Home() {
     if (data.saved && data.refreshRequired) void refreshSavedAccounting(data.fiscalYearId, kind);
     else applySnapshot(data);
     const startNextSale = continueSalesEntry(modal, editingVoucherId);
+    const startNextReceipt = continueReceiptEntry(modal, editingVoucherId);
     if (startNextSale) {
       const savedNumber = data.savedRecord?.number || data.savedRecord?.sequence;
       setLastSavedSale(isCancelledSale ? null : savedNumber ? String(savedNumber) : "");
       const previewNumber = nextInvoicePreview(data.savedRecord?.sequence);
       if (previewNumber) setNextNumbers(current => ({ ...current, [saleNumberKey(data.savedRecord?.series)]: previewNumber }));
-      setFormParty("");
-      setPartySearch("");
-      setPartyPickerOpen(false);
       setDiscountPercent(0);
       setSupplierBillNo("");
       // Keep the selected date and VAT treatment for batch entry, but no customer/items/discount.
+    }
+    if (startNextReceipt) {
+      const savedNumber = data.savedRecord?.number || data.savedRecord?.sequence;
+      setLastSavedReceipt(savedNumber ? String(savedNumber) : "");
+      const previewNumber = nextInvoicePreview(data.savedRecord?.sequence);
+      if (previewNumber) setNextNumbers(current => ({ ...current, receipt: previewNumber }));
+      // Keep date, mode, collector and destination for the next receipt; clear all payer-specific data.
+    }
+    if (startNextSale || startNextReceipt) {
+      setFormParty("");
+      setPartySearch("");
+      setPartyPickerOpen(false);
+      setPartyActiveIndex(-1);
       requestAnimationFrame(() => {
         invoiceScroll.current?.scrollTo({ top: 0 });
         salesPartyInput.current?.focus({ preventScroll: true });
@@ -560,8 +577,8 @@ export default function Home() {
     setCancellationReason("");
     setEditingProductId("");
     setAmount("");
-    setPaymentMode("Cash");
-    setChequeNo(""); setChequeBank(""); setChequeExchangeDate("");
+    if (!startNextReceipt) setPaymentMode("Cash");
+    setChequeNo(""); setChequeBank(""); setChequeExchangeDate(startNextReceipt && paymentMode === "Cheque" ? transactionDate : "");
     setParticulars("");
     setSaleLines([emptySaleLine()]);
     setNewPartyName("");
@@ -577,7 +594,7 @@ export default function Home() {
     setOpeningBalance("");
     setOpeningSide("debit");
     setDueDate("");
-    setNotice(isCancelledSale ? `Bill #${data.savedRecord?.number || ""} cancelled. The number is retained with zero balance and no stock movement.` : startNextSale ? "Invoice saved. Ready for the next bill." : `${kind} saved successfully`);
+    setNotice(isCancelledSale ? `Bill #${data.savedRecord?.number || ""} cancelled. The number is retained with zero balance and no stock movement.` : startNextSale ? "Invoice saved. Ready for the next bill." : startNextReceipt ? "Receipt saved. Ready for the next receipt." : `${kind} saved successfully`);
     setNoticeVersion(version => version + 1);
     void refreshChequeCounts();
   }
@@ -618,6 +635,8 @@ export default function Home() {
   }
   function openPayment(preselectedParty = "") {
     setEditingVoucherId("");
+    setEditingVoucherNumber("");
+    setLastSavedReceipt(null);
     setModal("payment");
     setFormParty(preselectedParty);
     setPartySearch(preselectedParty);
@@ -1490,6 +1509,7 @@ export default function Home() {
               {modal === "sale" && !editingVoucherId && sessionExpired && <div className="invoice-draft-alert full" role="alert"><strong>Sign-in expired; this invoice has not been saved.</strong><span>{draftStored ? "Your entries are preserved as a draft in this browser." : "Browser draft storage is unavailable. Keep this tab open and copy the invoice details before signing in."}</span>{draftStored ? <a href={`/login?company=${encodeURIComponent(company?.slug || "")}&next=${encodeURIComponent("/?resumeInvoice=1")}`}>Sign in again and resume</a> : <a target="_blank" rel="noopener noreferrer" href={`/login?company=${encodeURIComponent(company?.slug || "")}`}>Sign in in a new tab</a>}</div>}
               {modal === "sale" && !editingVoucherId && draftRestored && !sessionExpired && <div className="invoice-draft-alert full" role="status"><span>Unfinished invoice restored from this browser. Check it before saving.</span><button type="button" onClick={discardSaleDraft}>Discard draft</button></div>}
               {modal === "sale" && !editingVoucherId && lastSavedSale !== null && <div className="snapshot-sync full" role="status"><span>Invoice{lastSavedSale ? ` #${lastSavedSale}` : ""} saved. {snapshotSync === "loading" ? "Enter the next bill while stock and numbering update…" : snapshotSync === "failed" ? "Refresh failed. Your saved bill is safe; retry the refresh before saving the next one." : "Ready for the next invoice."}</span>{snapshotSync === "failed" && <button onClick={() => { const pending = pendingRefresh.current; if (pending) void refreshSavedAccounting(pending.fiscalYearId, pending.label); }}>Retry refresh</button>}</div>}
+              {modal === "payment" && !editingVoucherId && lastSavedReceipt !== null && <div className="snapshot-sync full" role="status"><span>Receipt{lastSavedReceipt ? ` #${lastSavedReceipt}` : ""} saved. {snapshotSync === "loading" ? "Enter the next receipt while balances and numbering update…" : snapshotSync === "failed" ? "Your receipt is already saved. Retry the balance refresh, not the receipt entry." : "Ready for the next receipt."}</span>{snapshotSync === "failed" && <button type="button" onClick={() => { const pending = pendingRefresh.current; if (pending) void refreshSavedAccounting(pending.fiscalYearId, pending.label); }}>Retry refresh</button>}</div>}
               {modal === "sale" && ["admin", "manager", "accountant"].includes(currentMember?.role || "") && <label className="cancelled-sale-toggle full"><input type="checkbox" checked={cancelledSale} onChange={event => setCancelledSale(event.target.checked)} /><span><strong>Cancelled bill / reserve this invoice number</strong><small>{editingVoucherId ? "Mark this posted bill as cancelled. Its original details will be kept in the audit log; party balance, sales and stock will be reversed." : "Use this when a bill number was cancelled. It remains in the register as Rs. 0 and the next invoice gets the next number."}</small></span></label>}
               {modal !== "expense" && !(modal === "sale" && cancelledSale) && (
                 <>
@@ -1568,13 +1588,14 @@ export default function Home() {
                     modal === "sale"
                       ? editingVoucherId ? editingVoucherNumber : salesNumberPreview(nextNumbers, billCategory)
                       : modal === "payment"
-                        ? nextNumbers.receipt
+                        ? editingVoucherId ? editingVoucherNumber : nextNumbers.receipt
                         : modal === "purchase"
                           ? nextNumbers.purchase
                           : nextNumbers.expense,
                   )}
                 />
                 {modal === "sale" && !editingVoucherId && <small>{snapshotSync === "loading" ? "Checking latest number…" : billCategory === "non_vat" ? "Independent NB series · starts at NB 1 each FY; does not use a VAT number" : "VAT / standard series · final number assigned when saved"}</small>}
+                {modal === "payment" && !editingVoucherId && <small>{snapshotSync === "loading" ? "Checking latest receipt number…" : "Next receipt preview · final number assigned when saved"}</small>}
               </label>
               <label>
                 Generated by
@@ -1772,7 +1793,7 @@ export default function Home() {
                   </strong>
                 </button>
               )}
-              <button disabled={saving} onClick={() => {setModal(null);setEditingVoucherId("")}}>{modal === "sale" && !editingVoucherId ? "Back / Close" : "Cancel"}</button>
+              <button disabled={saving} onClick={() => {setModal(null);setEditingVoucherId("")}}>{(modal === "sale" || modal === "payment") && !editingVoucherId ? "Back / Close" : "Cancel"}</button>
               <button
                 className="primary"
                 disabled={saving || snapshotSync !== "idle"}
@@ -1796,7 +1817,7 @@ export default function Home() {
                       ? "Save purchase"
                       : modal === "expense"
                         ? "Save expense"
-                        : editingVoucherId ? "Update receipt" : "Save receipt"}
+                        : editingVoucherId ? "Update receipt" : snapshotSync === "loading" ? "Updating balances & number…" : "Save & next receipt"}
               </button>
             </div>
           </section>
