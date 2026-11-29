@@ -16,7 +16,7 @@ import AccountingOperationsWorkspace from "./accounting-operations-workspace";
 import DocumentsWorkspace from "./documents-workspace";
 import { getCachedJson, invalidateClientCache } from "../lib/client-data-cache";
 import "./performance-status.css";
-import { continueSalesEntry, continueReceiptEntry, nextInvoicePreview, saleNumberKey, salesNumberPreview } from "../lib/invoice-entry-flow";
+import { accountingEntryTarget, continueSalesEntry, continueReceiptEntry, nextInvoicePreview, saleNumberKey, salesNumberPreview } from "../lib/invoice-entry-flow";
 import{defaultVoucherDate,rememberVoucherDate,threeMonthDueDate,type EntryDateDefaults}from"../lib/entry-date-defaults";
 import { invoiceDraftNumber, invalidInvoiceLine, type InvoiceDraftNumber } from "../lib/invoice-line-entry";
 import "./invoice-entry.css";
@@ -474,12 +474,14 @@ export default function Home() {
     const draftKey = modal === "sale" && !editingVoucherId ? invoiceDraftKey(company?.id, currentMember?.id, fiscalYear?.id) : null;
     const draftWasStored = draftKey ? saveInvoiceDraft(draftKey, currentInvoiceDraft()) : false;
     setSaving(true);
+    const entryTarget = accountingEntryTarget(modal, editingVoucherId, editingProductId);
     const response = await fetch("/api/accounting", {
-      method: editingVoucherId || editingProductId ? "PUT" : "POST",
+      method: entryTarget.method,
       headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify({
-        voucherId: editingVoucherId || undefined,
-        productId: editingProductId || undefined,
+        companyId: company?.id,
+        voucherId: entryTarget.voucherId,
+        productId: entryTarget.productId,
         type: modal || "payment",
         cancelledSale: isCancelledSale,
         partyId: modal === "expense" ? undefined : party?.id,
@@ -500,7 +502,7 @@ export default function Home() {
         date: transactionDate,
         dueDate: dueDate || null,
         fiscalYearId: fiscalYear?.id,
-        lines: validLines.map((l) => ({
+        lines: (modal === "sale" || modal === "purchase" ? validLines : []).map((l) => ({
           product_id: l.productId || null,
           name: l.name,
           quantity: Number(l.quantity),
@@ -616,6 +618,7 @@ export default function Home() {
     const draft = key ? loadInvoiceDraft(key) : null;
     if(!draft&&(!company?.id||!fiscalYear?.id||entryDateDefaults?.companyId!==company.id||entryDateDefaults?.fiscalYearId!==fiscalYear.id)){setNotice("Loading last entry dates. Please try again in a moment.");return;}
     setLastSavedSale(null);
+    setEditingProductId("");
     setEditingVoucherId("");
     setEditingVoucherNumber("");
     setCancelledSale(Boolean(draft?.cancelledSale));
@@ -652,6 +655,7 @@ export default function Home() {
   }
   function openPayment(preselectedParty = "") {
     if(!company?.id||!fiscalYear?.id||entryDateDefaults?.companyId!==company.id||entryDateDefaults?.fiscalYearId!==fiscalYear.id){setNotice("Loading last entry dates. Please try again in a moment.");return;}
+    setEditingProductId("");
     setEditingVoucherId("");
     setEditingVoucherNumber("");
     setLastSavedReceipt(null);
@@ -671,6 +675,8 @@ export default function Home() {
   function openModuleModal(kind: "purchase" | "expense" | "party" | "product") {
     setDueDate("");setDueDateManual(false);
     setEditingProductId("");
+    setEditingVoucherId("");
+    setEditingVoucherNumber("");
     setModal(kind);
     setAmount("");
     setParticulars("");
@@ -690,6 +696,8 @@ export default function Home() {
     }
   }
   function editProduct(product: any) {
+    setEditingVoucherId("");
+    setEditingVoucherNumber("");
     setEditingProductId(product.id);
     setEntityName(product.name || "");
     setSku(product.sku || "");
@@ -782,6 +790,7 @@ export default function Home() {
       if (detailRequest.current !== request) return;
     }
     setActive(detail.voucher_type === "sale" ? "Sales" : "Payments");
+    setEditingProductId("");
     setEditingVoucherId(detail.id);setEditingVoucherNumber(String(detail.voucher_no||detail.sequence_no||""));setFormParty(detail.parties?.name||"");setPartySearch(detail.parties?.name||"");setTransactionDate(detail.voucher_date);setDueDate(detail.due_date||"");setDueDateManual(true);setParticulars(detail.narration||"");
     if(detail.voucher_type==="sale"){setCancelledSale(false);setCancellationReason("");setSaleLines((detail.lines||[]).map((line:any)=>({productId:line.product_id||"",name:line.description||line.products?.name||"",quantity:Number(line.quantity),rate:Number(line.rate),unit:line.products?.unit||"pcs",itemType:"finished_good"})));setDiscountPercent(Number(detail.discount_percent||0));setTaxPercent(Number(detail.tax_percent||0));setBillCategory(detail.bill_category==="pan"?"non_vat":detail.bill_category==="unclassified"?(Number(detail.tax_amount)>0?"vat":"non_vat"):(detail.bill_category||"vat"));setSupplierBillNo(detail.supplier_bill_no||"");setModal("sale");}
     else{setAmount(String(detail.total||""));setPaymentMode(detail.payment_mode||"Cash");setHandledBy(detail.handled_by||currentMember?.id||"");setMoneyAccountId(detail.money_account_id||"");setChequeNo(detail.cheque_no||"");setChequeBank(detail.cheque_bank||"");setChequeExchangeDate(detail.cheque_exchange_date||"");setModal("payment");}

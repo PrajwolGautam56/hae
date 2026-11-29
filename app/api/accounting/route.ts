@@ -13,11 +13,20 @@ export const dynamic = "force-dynamic";
 
 const businessDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
+class AccountingContextMismatch extends Error {}
+
+function assertEntryCompany(requestedCompany: unknown, selectedCompanyId: string) {
+  // The cookie determines access; the submitted ID only detects stale tabs.
+  if (requestedCompany && String(requestedCompany) !== selectedCompanyId)
+    throw new AccountingContextMismatch("Company changed in another tab. Reopen the correct company before saving. Your entry has not been saved.");
+}
+
 async function accountingContext(requestedFy?:string){
   const supabase=getSupabaseAdmin();if(!supabase)throw new Error("Supabase server configuration is missing");
   const company=await getSelectedBusinessCompany(supabase);
   let {data:fiscalYears,error:fyError}=await supabase.from("fiscal_years").select("*").eq("company_id",company.id).order("start_ad",{ascending:false});
   if(fyError)throw fyError;const today=businessDate();let fiscalYear=requestedFy?fiscalYears?.find(f=>f.id===requestedFy):fiscalYears?.find(f=>f.start_ad<=today&&f.end_ad>=today);
+  if(requestedFy&&!fiscalYear)throw new AccountingContextMismatch("The selected fiscal year does not belong to the active company. Reopen the correct company before saving. Your entry has not been saved.");
   if(!fiscalYear&&!requestedFy){const {error}=await supabase.rpc("ensure_fiscal_year_for_date",{p_company_id:company.id,p_date:today});if(error)throw error;const refreshed=await supabase.from("fiscal_years").select("*").eq("company_id",company.id).order("start_ad",{ascending:false});if(refreshed.error)throw refreshed.error;fiscalYears=refreshed.data;fiscalYear=fiscalYears?.find(f=>f.start_ad<=today&&f.end_ad>=today)}
   fiscalYear ||= fiscalYears?.[0];if(!fiscalYear)throw new Error("Fiscal year not found");return{supabase,company,fiscalYears:fiscalYears||[],fiscalYear};
 }
@@ -223,7 +232,7 @@ export async function GET(request: Request) {
   } catch (error) {
     return NextResponse.json(
       { error: (error as any)?.message || "Database error" },
-      { status: 500 },
+      { status: error instanceof AccountingContextMismatch ? 409 : 500 },
     );
   }
 }
@@ -238,6 +247,7 @@ export async function POST(request: Request) {
     const initialState = await accountingContext(String(body.fiscalYearId || ""));
     const currentMember = await getCurrentMember(supabase, initialState.company.id);
     if (!currentMember) return NextResponse.json({ error: "Active team access is required" }, { status: 401 });
+    assertEntryCompany(body.companyId, initialState.company.id);
     if (type === "sale" && body.cancelledSale === true) {
       if (!["admin", "manager", "accountant"].includes(currentMember.role))
         return NextResponse.json({ error: "Only an administrator, manager or accountant can reserve a cancelled bill" }, { status: 403 });
@@ -304,7 +314,7 @@ export async function POST(request: Request) {
       });
     }
     const amount = Number(body.amount);
-    const lines = Array.isArray(body.lines) ? body.lines : [];
+    const lines = ["sale", "purchase"].includes(type) && Array.isArray(body.lines) ? body.lines : [];
     if (
       !["sale", "payment", "purchase", "expense"].includes(type) ||
       (["sale", "purchase"].includes(type)
@@ -327,6 +337,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: type === "payment" ? "Select where the payment was received" : "Select the cash or bank account used" }, { status: 400 });
     let partyId = body.partyId ? String(body.partyId) : null;
     const state = initialState;
+    // Validate all company-owned selections before creating an inline party.
+    // A stale form must not create a party in the company selected in another tab.
+    const lineProductIds = lines.map((line: unknown) => typeof line === "object" && line !== null ? (line as Record<string, unknown>).product_id : null);
+    await Promise.all([
+      assertOptionalCompanyRecord(supabase, "parties", partyId, state.company.id, "Party"),
+      assertOptionalCompanyRecord(supabase, "team_members", body.handledBy, state.company.id, "Handler"),
+      assertOptionalCompanyRecord(supabase, "money_accounts", body.moneyAccountId, state.company.id, "Cash or bank account"),
+      assertCompanyRecords(supabase, "products", lineProductIds, state.company.id, "Invoice products"),
+    ]);
     if (!partyId && body.partyName) {
       const { data, error } = await supabase
         .from("parties")
@@ -352,13 +371,6 @@ export async function POST(request: Request) {
         partyId = data.id;
       }
     }
-    const lineProductIds = lines.map((line: unknown) => typeof line === "object" && line !== null ? (line as Record<string, unknown>).product_id : null);
-    await Promise.all([
-      assertOptionalCompanyRecord(supabase, "parties", partyId, state.company.id, "Party"),
-      assertOptionalCompanyRecord(supabase, "team_members", body.handledBy, state.company.id, "Handler"),
-      assertOptionalCompanyRecord(supabase, "money_accounts", body.moneyAccountId, state.company.id, "Cash or bank account"),
-      assertCompanyRecords(supabase, "products", lineProductIds, state.company.id, "Invoice products"),
-    ]);
     const historicalYear = state.fiscalYear.status === "closed";
     if (historicalYear) {
       const { error: modeError } = await supabase
@@ -439,7 +451,7 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json(
       { error: (error as any)?.message || "Database error" },
-      { status: 500 },
+      { status: error instanceof AccountingContextMismatch ? 409 : 500 },
     );
   }
 }
@@ -450,7 +462,8 @@ export async function PUT(request: Request) {
     const supabase=getSupabaseAdmin();if(!supabase)throw new Error("Supabase server configuration is missing");
     const body=await request.json();
     const selectedCompany=await getSelectedBusinessCompany(supabase);const currentMember=await getCurrentMember(supabase,selectedCompany.id);if(!currentMember)return NextResponse.json({error:"Active team access is required"},{status:401});
-    const productId=String(body.productId||"");
+    assertEntryCompany(body.companyId, selectedCompany.id);
+    const productId=body.type==="product"?String(body.productId||""):"";
     if(productId){
       const state=await accountingContext(String(body.fiscalYearId||""));
       const name=String(body.productName||"").trim();
@@ -494,7 +507,7 @@ export async function PUT(request: Request) {
       assertCompanyRecord(supabase,"parties",partyId,selectedCompany.id,"Party"),
       assertOptionalCompanyRecord(supabase,"team_members",body.handledBy,selectedCompany.id,"Handler"),
       assertOptionalCompanyRecord(supabase,"money_accounts",body.moneyAccountId,selectedCompany.id,"Cash or bank account"),
-      assertCompanyRecords(supabase,"products",Array.isArray(body.lines)?body.lines.map((line:unknown)=>typeof line==="object"&&line!==null?(line as Record<string,unknown>).product_id:null):[],selectedCompany.id,"Invoice products"),
+      assertCompanyRecords(supabase,"products",type==="sale"&&Array.isArray(body.lines)?body.lines.map((line:unknown)=>typeof line==="object"&&line!==null?(line as Record<string,unknown>).product_id:null):[],selectedCompany.id,"Invoice products"),
     ]);
     const { data: editableVoucher, error: editableVoucherError } = await supabase.from("vouchers").select("voucher_type,fiscal_year_id,document_status").eq("id", voucherId).eq("company_id", selectedCompany.id).single();
     if (editableVoucherError) throw editableVoucherError;
@@ -523,5 +536,5 @@ export async function PUT(request: Request) {
     const {data:voucher}=await supabase.from("vouchers").select("fiscal_year_id,company_id").eq("id",voucherId).eq("company_id",selectedCompany.id).single();
     if(voucher)await supabase.rpc("refresh_future_opening_balances",{p_company_id:voucher.company_id,p_from_fiscal_year_id:voucher.fiscal_year_id});
     return NextResponse.json(await accountingMutationResponse(request.headers.get("prefer"), editableVoucher.fiscal_year_id, () => snapshot(editableVoucher.fiscal_year_id, undefined, currentMember)));
-  }catch(error:any){return NextResponse.json({error:error?.message||"Could not update voucher"},{status:500})}
+  }catch(error:any){return NextResponse.json({error:error?.message||"Could not update voucher"},{status:error instanceof AccountingContextMismatch?409:500})}
 }

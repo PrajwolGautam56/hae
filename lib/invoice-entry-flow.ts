@@ -8,6 +8,17 @@ export function continueReceiptEntry(type: string | null, editingVoucherId: stri
   return type === "payment" && !editingVoucherId;
 }
 
+/** Only the active editor may select an update target, not a previously closed editor. */
+export function accountingEntryTarget(type: string | null, voucherId: string, productId: string) {
+  const voucher = (type === "sale" || type === "payment") && voucherId ? voucherId : undefined;
+  const product = type === "product" && productId ? productId : undefined;
+  return {
+    method: voucher || product ? "PUT" as const : "POST" as const,
+    voucherId: voucher,
+    productId: product,
+  };
+}
+
 export function nextInvoicePreview(savedSequence: unknown): number | null {
   const value = Number(savedSequence);
   return Number.isSafeInteger(value) && value > 0 && value < Number.MAX_SAFE_INTEGER ? value + 1 : null;
